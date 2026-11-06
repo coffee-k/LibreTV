@@ -9,7 +9,8 @@ services:
     container_name: libretv
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      # 宿主机 56422 -> 容器内 8080（容器内端口由镜像 ENV PORT=8080 决定，无需改 Dockerfile）
+      - "56422:8080"
     # 无状态服务：观看历史在浏览器 IndexedDB、设置在 localStorage，无需挂载卷
     environment:
       # 必填：访问密码（在 .env 中设置，缺失时 compose 启动即报错提醒）
