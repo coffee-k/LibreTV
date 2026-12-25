@@ -10,6 +10,7 @@ import { requestShowDownloadManager } from './download-manager';
 import { Icon, type IconName } from './icon';
 import { SearchHistoryDropdown, useSearchHistory } from './search-history';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/components/auth';
 
 /** 顶部导航：Logo、搜索框（首页外）、历史、设置 */
 export function Header({ showSearch = false }: { showSearch?: boolean }) {
@@ -22,6 +23,7 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
   const [query, setQuery] = useState('');
   // 与首页搜索框共用同一套「最近搜索」下拉逻辑
   const searchHistory = useSearchHistory(query);
+  const { libraryEnabled } = useAuth();
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -107,6 +109,11 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
             <HeaderLink href="/live" active={pathname === '/live'}>
               直播
             </HeaderLink>
+            {libraryEnabled && (
+              <HeaderLink href="/library" active={pathname === '/library'}>
+                媒体库
+              </HeaderLink>
+            )}
             <HeaderLink href="/about" active={pathname === '/about'}>
               关于
             </HeaderLink>

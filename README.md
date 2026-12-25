@@ -122,6 +122,7 @@ PASSWORD=your-password npm start   # 监听 8080
 | `LIVE_ALLOW_PRIVATE` | 否 | 设为 `1` 时允许直播流代理访问内网/保留地址（自建 IPTV 场景），默认关闭以维持 SSRF 防护 |
 | `HTTPS_PROXY` / `HTTP_PROXY` | 否 | 出网代理地址（如 `http://127.0.0.1:7897`）。采集站被 Cloudflare 拦截、或目标站在本地网络不可达时使用；不设置则直连。**系统代理设置（macOS/Windows 系统代理）不会被 Node 继承，必须在此显式配置**，否则表现为「浏览器能访问、服务端请求却 403/超时」。**注意：走代理时连接层的 SSRF / DNS Rebinding 校验不再生效**（TCP 与 DNS 由代理完成），仅保留应用层校验，请只配置可信代理 |
 | `NO_PROXY` / `no_proxy` | 否 | 例外列表（逗号分隔），命中的目标直连不走代理。建议把视频 CDN 域名加进来，避免播放流量绕行代理导致卡顿 |
+| `FFMPEG_PATH` | 否 | 本地媒体库转码器路径；非原生格式（MKV、AVI 等）需要 FFmpeg，未设置时从 `PATH` 查找 |
 
 ## 使用说明
 
@@ -141,6 +142,16 @@ PASSWORD=your-password npm start   # 监听 8080
 完整说明见 [直播 / IPTV 文档](https://libretv.is-an.org/wiki/Live-IPTV.html)。
 
 > ⚠️ 项目不内置任何频道源，也不存储、不制作任何直播内容，仅提供第三方公开播放列表的解析与播放能力，内容的合法性由对应数据源负责。内网自建源默认被 SSRF 防护拦截，自部署者可显式设置 `LIVE_ALLOW_PRIVATE=1` 放行。
+
+## 局域网媒体库
+
+LibreTV 可以浏览并播放服务器可访问的共享盘目录。先在运行 LibreTV 的宿主机上挂载 SMB/CIFS、NFS 或其他共享盘，再将挂载点只读映射给应用；LibreTV 不会直接连接 NAS 或保存共享盘账号密码。
+
+Docker Compose 部署时，将宿主机已经挂载的共享目录以只读卷映射进容器，并设置 `LIBRARY_ROOT` 为容器内的挂载点；配置后重启容器即可，无需重新构建镜像。
+
+非 Docker 部署时，可在项目根目录的 `.env.local` 中设置 `LIBRARY_ROOT=/path/to/mounted/movies`，并安装 FFmpeg 后设置 `FFMPEG_PATH=/path/to/ffmpeg`。Mac 可用 `brew install ffmpeg` 安装。MP4、M4V、WebM 优先原生播放；MKV、AVI、MOV、WMV、FLV、TS 等格式会由 FFmpeg 转为 HLS，统一编码为 H.264/AAC 后播放；浏览器不支持编码的 MP4 也会自动转码。转码分片暂存在系统临时目录，任务空闲 20 分钟后自动清理。配置生效后顶部导航会出现「媒体库」，服务端使用 HTTP Range 读取原生文件，支持拖动进度条和续播。
+
+媒体文件通过登录会话鉴权，容器卷建议保持 `:ro` 只读挂载。
 
 ## 数据源订阅 / 分享
 

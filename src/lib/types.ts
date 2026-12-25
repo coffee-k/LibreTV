@@ -149,6 +149,23 @@ export interface AuthStatusResponse {
   defaultRecommendSource: 'douban' | 'bangumi' | 'hot-list' | null;
   /** 部署者通过 DEFAULT_IMAGE_MODE 环境变量指定的封面图加载方式默认值（未配置时为 null） */
   defaultImageMode: 'direct' | 'proxy' | null;
+  /** 服务端是否配置了只读本地媒体库（LIBRARY_ROOT） */
+  libraryEnabled: boolean;
+}
+
+/** 本地媒体库目录条目 */
+export interface LibraryEntry {
+  name: string;
+  /** 相对 LIBRARY_ROOT 的路径，使用 / 分隔 */
+  path: string;
+  type: 'directory' | 'video';
+  size?: number;
+  modifiedAt?: number;
+}
+
+export interface LibraryListing {
+  path: string;
+  entries: LibraryEntry[];
 }
 
 // —— 直播 / IPTV ——

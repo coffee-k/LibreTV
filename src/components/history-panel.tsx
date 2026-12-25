@@ -19,6 +19,7 @@ import {
 import { buildWatchUrl, cn, formatRelativeTime, formatTime } from '@/lib/utils';
 import { useToast } from './toast';
 import { resolveSource, useAppStore } from '@/lib/store';
+import { libraryPlaybackUrl } from '@/lib/library-playback';
 
 /**
  * 观看历史面板（IndexedDB 实时查询）。
@@ -149,14 +150,25 @@ function HistoryItem({ item }: { item: HistoryEntry }) {
     item.playbackPosition > 10 && item.duration > 0 && item.playbackPosition < item.duration * 0.95;
   const percent = hasPercent ? Math.round((item.playbackPosition / item.duration) * 100) : 0;
 
-  const href = buildWatchUrl({
-    sourceKey: item.sourceKey,
-    vodId: item.vodId,
-    index: item.episodeIndex,
-    title: item.title,
-    sourceUrl: source?.url,
-    detail: source?.detail,
-  });
+  const href = item.sourceKey === 'local-library'
+    ? (() => {
+        const watchParams = new URLSearchParams({
+          library: '1',
+          source: 'local-library',
+          id: item.vodId,
+          title: item.title,
+          url: libraryPlaybackUrl(item.vodId),
+        });
+        return `/watch?${watchParams.toString()}`;
+      })()
+    : buildWatchUrl({
+        sourceKey: item.sourceKey,
+        vodId: item.vodId,
+        index: item.episodeIndex,
+        title: item.title,
+        sourceUrl: source?.url,
+        detail: source?.detail,
+      });
 
   const remove = () => {
     void removeHistory(item.sourceKey, item.vodId).then(() => {

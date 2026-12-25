@@ -64,6 +64,7 @@ function WatchContent() {
   const { toast } = useToast();
 
   const sourceKey = searchParams.get('source') || '';
+  const isLibraryPlayback = searchParams.get('library') === '1';
   const vodId = searchParams.get('id') || '';
   const directUrl = searchParams.get('url') || '';
   const titleParam = searchParams.get('title') || '';
@@ -106,16 +107,18 @@ function WatchContent() {
     };
   }, [skipPanelOpen]);
 
-  const source = resolveSource(store, sourceKey, {
-    url: searchParams.get('sourceUrl') || undefined,
-    detail: searchParams.get('detail') || undefined,
-  });
+  const source = isLibraryPlayback
+    ? { key: sourceKey || 'local-library', name: '局域网媒体库', url: '/api/library' }
+    : resolveSource(store, sourceKey, {
+        url: searchParams.get('sourceUrl') || undefined,
+        detail: searchParams.get('detail') || undefined,
+      });
 
   // 详情查询：无 id（纯直连链接分享）时跳过
   const detailQuery = useQuery({
     queryKey: ['detail', sourceKey, vodId, source?.url],
     queryFn: ({ signal }) => api.detail(vodId, source!, signal),
-    enabled: Boolean(source && vodId && verified),
+    enabled: Boolean(source && vodId && verified && !isLibraryPlayback),
     staleTime: 5 * 60_000,
   });
 
@@ -308,28 +311,32 @@ function WatchContent() {
             </p>
           </div>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              className="btn-ghost btn-sm"
-              onClick={() => {
-                if (!currentUrl) return;
-                enqueueDownload({
-                  url: currentUrl,
-                  // 多集才带集数后缀；单集影片（含电影）文件名就是纯标题
-                  title: `${videoTitle}${episodes.length > 1 ? ` 第${currentIndex + 1}集` : ''}`,
-                  format: 'MP4',
-                });
-                // 「已加入下载队列」由 DownloadManager 在真正入队后提示：
-                // 这里先提示的话，用户随后取消保存位置会出现「已加入→已取消」的矛盾
-              }}
-            >
-              {/* 手机上顶栏放不下完整按钮：只留图标，aria-label 保证可访问性 */}
-              <Icon name="download" className="w-4 h-4 sm:hidden" />
-              <span className="hidden sm:inline">下载本集</span>
-              <span className="sr-only sm:hidden">下载本集</span>
-            </button>
-            <button className="btn-ghost btn-sm" onClick={() => setSwitchOpen(true)}>
-              切换资源
-            </button>
+            {!isLibraryPlayback && (
+              <button
+                className="btn-ghost btn-sm"
+                onClick={() => {
+                  if (!currentUrl) return;
+                  enqueueDownload({
+                    url: currentUrl,
+                    // 多集才带集数后缀；单集影片（含电影）文件名就是纯标题
+                    title: `${videoTitle}${episodes.length > 1 ? ` 第${currentIndex + 1}集` : ''}`,
+                    format: 'MP4',
+                  });
+                  // 「已加入下载队列」由 DownloadManager 在真正入队后提示：
+                  // 这里先提示的话，用户随后取消保存位置会出现「已加入→已取消」的矛盾
+                }}
+              >
+                {/* 手机上顶栏放不下完整按钮：只留图标，aria-label 保证可访问性 */}
+                <Icon name="download" className="w-4 h-4 sm:hidden" />
+                <span className="hidden sm:inline">下载本集</span>
+                <span className="sr-only sm:hidden">下载本集</span>
+              </button>
+            )}
+            {!isLibraryPlayback && (
+              <button className="btn-ghost btn-sm" onClick={() => setSwitchOpen(true)}>
+                切换资源
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -474,7 +481,10 @@ function WatchContent() {
               detailQuery.isLoading ? (
                 <LoadingState />
               ) : (
-                <EmptyState variant="plain" title={detailQuery.isError ? '获取剧集失败' : '暂无剧集信息'} />
+                <EmptyState
+                  variant="plain"
+                  title={isLibraryPlayback ? '本地电影' : detailQuery.isError ? '获取剧集失败' : '暂无剧集信息'}
+                />
               )
             ) : (
               <div

@@ -1,6 +1,6 @@
 'use client';
 
-import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult } from './types';
+import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult, LibraryListing } from './types';
 
 /**
  * 客户端 API 封装。401 时触发全局事件打开登录框，
@@ -107,6 +107,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   status: () => request<AuthStatusResponse>('/api/status'),
+
+  library: (path: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams();
+    if (path) sp.set('path', path);
+    return request<LibraryListing>(`/api/library?${sp.toString()}`, { signal });
+  },
 
   login: (password: string) =>
     request<{ success: boolean }>('/api/auth', {

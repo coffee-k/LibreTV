@@ -529,6 +529,17 @@ export function PlayerShell({
     setShowPoster(true);
     const art = artRef.current;
     if (!art) return;
+    if (/\/api\/library\/stream(?:\?|$)/.test(targetUrl)) {
+      restoreCleanupRef.current?.();
+      restoreCleanupRef.current = null;
+      hlsRef.current?.destroy();
+      hlsRef.current = null;
+      currentMediaUrlRef.current = targetUrl;
+      art.option.type = 'local';
+      art.url = targetUrl;
+      return;
+    }
+    art.option.type = 'm3u8';
     setupHls(art.video, targetUrl, true);
   };
 
@@ -536,6 +547,9 @@ export function PlayerShell({
   useEffect(() => {
     if (!containerRef.current || !propsRef.current.url) return;
     const initialUrl = propsRef.current.url;
+    // 本地媒体库接口返回普通视频文件；走原生 <video>，不要强行交给 hls.js。
+    const isLibraryPlayback = /\/api\/library\/(?:stream|transcode)(?:\?|$)/.test(initialUrl);
+    const isLibraryTranscode = /\/api\/library\/transcode(?:\?|$)/.test(initialUrl);
     // ArtPlayer 默认 3 秒才隐藏控制栏；桌面失去鼠标悬停后缩短为 0.8 秒。
     // 触屏没有 hover，自动隐藏会让按钮来不及点（issue #937）：改为常驻，
     // 由「点按视频 toggle」收起。CONTROL_HIDE_TIME 是 static，创建后修改立即生效。
@@ -558,7 +572,8 @@ export function PlayerShell({
     const art = new Artplayer({
       container: containerRef.current,
       url: initialUrl,
-      type: 'm3u8',
+      // 其他点播源仍按项目既有方式使用 HLS；本地文件用 ArtPlayer 的普通媒体路径。
+      type: isLibraryTranscode ? 'm3u8' : isLibraryPlayback ? 'local' : 'm3u8',
       volume: 0.8,
       autoplay: true,
       pip: true,
@@ -724,6 +739,47 @@ export function PlayerShell({
     });
     art.on('video:error', () => {
       mediaHealthyRef.current = false;
+      const mediaUrl = currentMediaUrlRef.current;
+      const isDirectLibraryFile = /\/api\/library\/stream(?:\?|$)/.test(mediaUrl);
+      const isLibraryPlaybackNow = /\/api\/library\/(?:stream|transcode)(?:\?|$)/.test(mediaUrl);
+
+      // 有些 MP4/M4V 封装的编码浏览器不支持。先确认服务端能读文件，再自动转 HLS。
+      if (isDirectLibraryFile) {
+        if (videoErrorRetryUsedRef.current) {
+          setError('本地共享盘视频无法播放，请检查文件是否可读取或浏览器是否支持其编码');
+          return;
+        }
+        videoErrorRetryUsedRef.current = true;
+        showHint('正在检查视频格式并准备兼容播放...');
+        void (async () => {
+          try {
+            const parsed = new URL(mediaUrl, window.location.origin);
+            const relativePath = parsed.searchParams.get('path');
+            if (!relativePath) throw new Error('缺少本地视频路径');
+            const probe = await fetch(mediaUrl, {
+              headers: { Range: 'bytes=0-1' },
+              cache: 'no-store',
+            });
+            if (!probe.ok) {
+              let message = '共享盘无法读取该视频文件';
+              try {
+                const body = (await probe.json()) as { error?: string };
+                if (body.error) message = body.error;
+              } catch { /* 使用默认错误 */ }
+              setError(message);
+              return;
+            }
+            await probe.arrayBuffer();
+            const transcodeUrl = `/api/library/transcode?path=${encodeURIComponent(relativePath)}`;
+            showHint('浏览器不支持该编码，正在转换为兼容格式...');
+            setupHls(art.video, transcodeUrl, false);
+          } catch (error) {
+            setError(error instanceof Error ? error.message : '本地视频读取失败');
+          }
+        })();
+        return;
+      }
+
       // 起播阶段的 video 元素级错误（MSE/解码偶发失败）：重建一次播放链路自愈，
       // 而不是直接钉死错误遮罩——重建后视频轨重新 append，黑屏有声即可解除
       if (!playbackStartedRef.current && !videoErrorRetryUsedRef.current) {
@@ -732,7 +788,9 @@ export function PlayerShell({
         setupHls(art.video, currentMediaUrlRef.current, true);
         return;
       }
-      setError('视频播放失败，请尝试其他视频源');
+      setError(isLibraryPlaybackNow
+        ? '本地共享盘文件读取或解码失败，请检查共享盘状态，并确认浏览器支持该视频编码'
+        : '视频播放失败，请尝试其他视频源');
     });
     art.on('video:timeupdate', () => {
       const now = Date.now();
