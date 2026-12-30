@@ -14,6 +14,14 @@ import { attachVolumeBoost, type VolumeBoostHandle } from '@/lib/volume-boost';
 import { CONTROL_SHOW_CLASS, syncMiniProgressBar } from '@/lib/mini-progress-bar';
 import { loadCacheSettings } from '@/lib/video-cache';
 import { fetchLibraryFileAsBlob, LIBRARY_STREAM_URL_RE, shouldFullPreload } from '@/lib/library-preload';
+import {
+  applySubtitleStyle,
+  loadSubtitleStyle,
+  saveSubtitleStyle,
+  SUBTITLE_BOTTOM_OFFSET,
+  SUBTITLE_FONT_SIZE,
+  type SubtitleStyleSettings,
+} from '@/lib/subtitle-style';
 import { formatTime } from '@/lib/utils';
 import { prefersTouchPointer } from '@/lib/touch-pointer';
 import {
@@ -706,6 +714,55 @@ export function PlayerShell({
       },
     });
     artRef.current = art;
+
+    // —— 字幕样式设置：字号与上下位置（写入 CSS 变量并持久化到本机）——
+    let subtitleStyle: SubtitleStyleSettings = loadSubtitleStyle();
+    applySubtitleStyle(art.template?.$player, subtitleStyle);
+    if (art.setting) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const applyRangeSetting = (setting: any): string => {
+        const value = Number(setting.range?.[0]);
+        if (setting.name === 'subtitle-size') {
+          subtitleStyle = saveSubtitleStyle({ fontSize: value });
+          applySubtitleStyle(art.template?.$player, subtitleStyle);
+          return `${subtitleStyle.fontSize}px`;
+        }
+        subtitleStyle = saveSubtitleStyle({ bottomOffset: value });
+        applySubtitleStyle(art.template?.$player, subtitleStyle);
+        return `${subtitleStyle.bottomOffset}px`;
+      };
+      art.setting.add({
+        name: 'subtitle-size',
+        html: '字幕大小',
+        tooltip: `${subtitleStyle.fontSize}px`,
+        width: Artplayer.SETTING_ITEM_WIDTH,
+        range: [subtitleStyle.fontSize, SUBTITLE_FONT_SIZE.min, SUBTITLE_FONT_SIZE.max, SUBTITLE_FONT_SIZE.step],
+        onChange: (setting) => applyRangeSetting(setting),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        mounted: (_panel: HTMLDivElement, setting: any) => {
+          if (setting.$range) setting.$range.value = subtitleStyle.fontSize;
+          setting.tooltip = `${subtitleStyle.fontSize}px`;
+        },
+      });
+      art.setting.add({
+        name: 'subtitle-bottom',
+        html: '字幕上下位置',
+        tooltip: `${subtitleStyle.bottomOffset}px`,
+        width: Artplayer.SETTING_ITEM_WIDTH,
+        range: [
+          subtitleStyle.bottomOffset,
+          SUBTITLE_BOTTOM_OFFSET.min,
+          SUBTITLE_BOTTOM_OFFSET.max,
+          SUBTITLE_BOTTOM_OFFSET.step,
+        ],
+        onChange: (setting) => applyRangeSetting(setting),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        mounted: (_panel: HTMLDivElement, setting: any) => {
+          if (setting.$range) setting.$range.value = subtitleStyle.bottomOffset;
+          setting.tooltip = `${subtitleStyle.bottomOffset}px`;
+        },
+      });
+    }
 
     // 音量放大：起播后（src 已就绪）才挂 Web Audio 增益图，避免空 src / CORS 误判。
     // 默认关闭（设置项 volumeBoost）：不接入时完全不碰音频链路。
