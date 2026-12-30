@@ -15,6 +15,7 @@ export interface LibraryMediaInfo {
   durationSeconds: number | null;
   width: number | null;
   height: number | null;
+  videoCodec: string | null;
   audioTracks: LibraryAudioTrack[];
 }
 
@@ -48,6 +49,7 @@ function parseProbeOutput(out: string): LibraryMediaInfo | null {
   const video = streams.find((stream) => stream.codec_type === 'video');
   const width = typeof video?.width === 'number' && video.width > 0 ? video.width : null;
   const height = typeof video?.height === 'number' && video.height > 0 ? video.height : null;
+  const videoCodec = typeof video?.codec_name === 'string' ? video.codec_name : null;
   let audioIndex = 0;
   const audioTracks: LibraryAudioTrack[] = streams
     .filter((stream) => stream.codec_type === 'audio')
@@ -58,7 +60,7 @@ function parseProbeOutput(out: string): LibraryMediaInfo | null {
       title: typeof stream.tags?.title === 'string' ? stream.tags.title : null,
       default: stream.disposition?.default === 1,
     }));
-  return { durationSeconds, width, height, audioTracks };
+  return { durationSeconds, width, height, videoCodec, audioTracks };
 }
 
 function runProbe(filePath: string): Promise<LibraryMediaInfo | null> {

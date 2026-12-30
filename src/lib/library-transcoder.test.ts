@@ -3,6 +3,7 @@ import {
   buildAudioPlaylist,
   buildMultiAudioMasterPlaylist,
   buildTranscodePlaylist,
+  videoBitrateForResolution,
 } from './library-transcoder';
 
 describe('buildTranscodePlaylist', () => {
@@ -82,5 +83,15 @@ describe('buildMultiAudioMasterPlaylist', () => {
     expect(master).toContain('NAME="音轨 1",DEFAULT=YES');
     expect(master).toContain('NAME="中文",DEFAULT=NO');
     expect(master).not.toContain('RESOLUTION=');
+  });
+});
+
+describe('videoBitrateForResolution', () => {
+  it('按分辨率给出硬件编码码率档位', () => {
+    expect(videoBitrateForResolution(3840, 1744).base).toBe('8M');
+    expect(videoBitrateForResolution(1920, 1080).base).toBe('5M');
+    expect(videoBitrateForResolution(1280, 720).base).toBe('3M');
+    expect(videoBitrateForResolution(640, 360).base).toBe('1500k');
+    expect(videoBitrateForResolution(null, null).base).toBe('1500k');
   });
 });

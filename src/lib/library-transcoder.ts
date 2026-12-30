@@ -48,6 +48,73 @@ const cleanupTimer = setInterval(() => {
 }, 5 * 60_000);
 if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
+type VideoEncoderMode = 'videotoolbox' | 'libx264';
+
+let encoderModePromise: Promise<VideoEncoderMode> | null = null;
+
+/** 检查 ffmpeg 是否内置指定视频编码器 */
+function ffmpegHasEncoder(name: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(ffmpegPath(), ['-hide_banner', '-encoders'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      resolve(false);
+      return;
+    }
+    let out = '';
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* 忽略 */ }
+      finish(false);
+    }, 5_000);
+    child.stdout?.on('data', (chunk) => {
+      if (out.length < 200_000) out += String(chunk);
+    });
+    child.once('error', () => finish(false));
+    child.once('close', () => finish(out.includes(name)));
+  });
+}
+
+/**
+ * 选择视频编码器：macOS 默认使用硬件 h264_videotoolbox（CPU 占用远低于 libx264），
+ * 其他平台或用 LIBRARY_VIDEO_ENCODER=libx264 时使用软件编码。
+ */
+function detectVideoEncoder(): Promise<VideoEncoderMode> {
+  if (encoderModePromise) return encoderModePromise;
+  encoderModePromise = (async () => {
+    const requested = process.env.LIBRARY_VIDEO_ENCODER?.trim().toLowerCase();
+    if (requested === 'libx264') return 'libx264';
+    if (requested !== 'videotoolbox' && process.platform !== 'darwin') return 'libx264';
+    return (await ffmpegHasEncoder('h264_videotoolbox')) ? 'videotoolbox' : 'libx264';
+  })();
+  return encoderModePromise;
+}
+
+/** VideoToolbox 可直接硬解的输入编码；其他编码走软件解码 + 硬件编码 */
+function isHardwareDecodableCodec(codec: string | null): boolean {
+  return !!codec && ['h264', 'hevc', 'mpeg2video', 'prores', 'mjpeg'].includes(codec.toLowerCase());
+}
+
+/** 硬件编码按码率控制：按输出分辨率给出基础/峰值码率与缓冲区 */
+export function videoBitrateForResolution(
+  width: number | null,
+  height: number | null
+): { base: string; max: string; buf: string } {
+  const pixels = (width ?? 0) * (height ?? 0);
+  const h = height ?? 0;
+  if (pixels >= 3840 * 1600 || h >= 1800) return { base: '8M', max: '12M', buf: '16M' };
+  if (pixels >= 1920 * 1000 || h >= 1000) return { base: '5M', max: '8M', buf: '10M' };
+  if (h >= 700) return { base: '3M', max: '5M', buf: '6M' };
+  return { base: '1500k', max: '2500k', buf: '3M' };
+}
+
 function buildMediaPlaylist(jobId: string, duration: number, prefix: string, count: number): string | null {
   if (!Number.isFinite(duration) || duration <= 0) return null;
   const total = Math.max(1, count);
@@ -170,13 +237,23 @@ async function createJob(
   const playlistPath = path.join(directory, multiAudio ? 'video.m3u8' : 'index.m3u8');
   const firstSegmentName = multiAudio ? 'video_00000.ts' : 'segment_00000.ts';
 
+  const encoderMode = await detectVideoEncoder();
+  const useVideotoolbox = encoderMode === 'videotoolbox';
+  const bitrate = videoBitrateForResolution(info?.width ?? null, info?.height ?? null);
   const videoArgs = [
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p',
+    ...(useVideotoolbox
+      ? ['-c:v', 'h264_videotoolbox', '-b:v', bitrate.base, '-maxrate', bitrate.max, '-bufsize', bitrate.buf]
+      : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24']),
+    '-pix_fmt', 'yuv420p',
     // 输出统一为 30fps CFR：帧时间戳对齐后，下面的强制关键帧恰好落在整 6 秒处，
     // 分片边界（及每片 EXTINF）可提前精确预测，才能生成完整的 VOD 清单
     '-r', '30',
     '-force_key_frames', `expr:gte(t,n_forced*${LIBRARY_SEGMENT_SECONDS})`,
   ];
+  // macOS 硬件编码时同时用 VideoToolbox 硬解（仅限支持的输入编码；否则软件解码）
+  const decodeArgs = useVideotoolbox && isHardwareDecodableCodec(info?.videoCodec ?? null)
+    ? ['-hwaccel', 'videotoolbox']
+    : [];
   const audioArgs = ['-c:a', 'aac', '-b:a', '160k', '-ac', '2'];
   const muxArgs = [
     '-max_muxing_queue_size', '2048',
@@ -187,6 +264,7 @@ async function createJob(
   const args = multiAudio
     ? [
         '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+        ...decodeArgs,
         '-i', filePath,
         '-map', '0:v:0',
         ...audioTracks.flatMap((track) => ['-map', `0:a:${track.index}`]),
@@ -205,6 +283,7 @@ async function createJob(
       ]
     : [
         '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+        ...decodeArgs,
         '-i', filePath,
         '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
         ...videoArgs,

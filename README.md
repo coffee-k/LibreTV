@@ -126,6 +126,7 @@ PASSWORD=your-password npm start   # 监听 8080
 | `LIBRARY_CONFIG_PATH` | 否 | 网页媒体库配置的保存路径，默认 `<项目根>/data/library.json`；容器部署需保证该目录可写或挂载卷 |
 | `FFMPEG_PATH` | 否 | 本地媒体库转码器路径；非原生格式（MKV、AVI 等）需要 FFmpeg，未设置时从 `PATH` 查找 |
 | `FFPROBE_PATH` | 否 | 本地媒体库时长探测工具路径；默认取 `FFMPEG_PATH` 同目录下的 `ffprobe`，找不到时从 `PATH` 查找 |
+| `LIBRARY_VIDEO_ENCODER` | 否 | 媒体库转码视频编码器：macOS 默认自动使用硬件 `h264_videotoolbox`（配合 VideoToolbox 硬解，CPU 占用远低于软件编码），其他平台使用 `libx264`；设为 `libx264` 可强制软件编码 |
 
 ## 使用说明
 
