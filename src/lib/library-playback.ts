@@ -5,6 +5,11 @@ export function libraryImageUrl(relativePath: string): string {
   return `/api/library/image?path=${encodeURIComponent(relativePath)}`;
 }
 
+/** 媒体库转码/HLS 地址（多音轨视频也通过这个入口获取主清单） */
+export function libraryTranscodeUrl(relativePath: string): string {
+  return `/api/library/transcode?path=${encodeURIComponent(relativePath)}`;
+}
+
 export function libraryPlaybackUrl(relativePath: string): string {
   const leaf = relativePath.split('/').at(-1) || '';
   const dot = leaf.lastIndexOf('.');

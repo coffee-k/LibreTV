@@ -194,6 +194,20 @@ export interface LibrarySubtitleListing {
   subtitles: LibrarySubtitle[];
 }
 
+/** 媒体库视频的音频轨 */
+export interface LibraryAudioTrack {
+  /** 0 起的音频流序号（对应 ffmpeg 的 0:a:N） */
+  index: number;
+  codec?: string | null;
+  language?: string | null;
+  title?: string | null;
+  default: boolean;
+}
+
+export interface LibraryAudioListing {
+  tracks: LibraryAudioTrack[];
+}
+
 // —— 直播 / IPTV ——
 
 /** 直播源（M3U 订阅）配置 */

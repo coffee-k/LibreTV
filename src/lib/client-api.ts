@@ -1,6 +1,6 @@
 'use client';
 
-import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult, LibraryListing, LibraryConfigResponse, LibrarySubtitleListing } from './types';
+import type { SearchResponse, SearchStreamEvent, SourceSearchOutcome, VideoDetail, DoubanResponse, BangumiCalendarResponse, AuthStatusResponse, SourceConfig, SearchResultItem, LivePlaylistResponse, LiveEpgResponse, SourceListPayload, QualityProbeItem, QualityProbeResult, LibraryListing, LibraryConfigResponse, LibrarySubtitleListing, LibraryAudioListing } from './types';
 
 /**
  * 客户端 API 封装。401 时触发全局事件打开登录框，
@@ -117,6 +117,11 @@ export const api = {
   librarySubtitles: (path: string, signal?: AbortSignal) => {
     const sp = new URLSearchParams({ path });
     return request<LibrarySubtitleListing>(`/api/library/subtitles?${sp.toString()}`, { signal });
+  },
+
+  libraryAudio: (path: string, signal?: AbortSignal) => {
+    const sp = new URLSearchParams({ path });
+    return request<LibraryAudioListing>(`/api/library/audio?${sp.toString()}`, { signal });
   },
 
   libraryConfig: (signal?: AbortSignal) =>

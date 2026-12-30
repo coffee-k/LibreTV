@@ -121,6 +121,8 @@ interface PlayerShellProps {
   /** 字幕地址（媒体库同目录字幕，转成 WebVTT 的字幕接口）；null 表示关闭字幕 */
   subtitleUrl?: string | null;
   subtitleName?: string;
+  /** 多音轨 HLS 当前选择的音轨序号（0 起的音频流序号）；null 表示默认/单音轨 */
+  audioTrackIndex?: number | null;
 }
 
 export function PlayerShell({
@@ -151,6 +153,7 @@ export function PlayerShell({
   hasNextEpisode,
   subtitleUrl,
   subtitleName,
+  audioTrackIndex,
 }: PlayerShellProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -212,6 +215,9 @@ export function PlayerShell({
   const suppressedAutoRef = useRef<Set<string>>(new Set());
   // 上一次 timeupdate 的位置：用于区分「连续播放越过片尾」与「拖动进度条」
   const lastSampleRef = useRef(0);
+  // 多音轨期望选择（0 起的音频流序号）；null 沿用清单 DEFAULT
+  const desiredAudioTrackRef = useRef<number | null>(null);
+  desiredAudioTrackRef.current = audioTrackIndex ?? null;
   // 跳过按钮提示；用 ref 比较，避免 timeupdate 每 250ms 触发重渲染
   const [skipPrompt, setSkipPrompt] = useState<ResolvedSegment | null>(null);
   const skipPromptRef = useRef<ResolvedSegment | null>(null);
@@ -340,6 +346,18 @@ export function PlayerShell({
         }
       },
     });
+  };
+
+  /** 将期望音轨应用到 hls.js（多音轨主清单的 AUDIO rendition 序号与音频流序号一致） */
+  const applyDesiredAudioTrack = (hls: Hls) => {
+    const desired = desiredAudioTrackRef.current;
+    if (desired === null || desired < 0 || desired >= hls.audioTracks.length) return;
+    if (hls.audioTrack === desired) return;
+    try {
+      hls.audioTrack = desired;
+    } catch {
+      /* 清单尚未完成音频轨初始化时忽略，等待 AUDIO_TRACKS_UPDATED 重试 */
+    }
   };
 
   /** 切换提示状态；值相同直接返回，避免 timeupdate 高频 setState */
@@ -518,8 +536,13 @@ export function PlayerShell({
     hls.loadSource(mediaUrl);
     hls.attachMedia(video);
 
+    // 多音轨：主清单解析/音频轨列表更新后应用用户选择的音轨
+    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+      applyDesiredAudioTrack(hls);
+    });
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       recoveryRef.current?.markHealthy();
+      applyDesiredAudioTrack(hls);
       // master playlist 的档位高度：多码率源在这里就能拿到上限
       const heights = hls.levels
         .map((level) => level.height)
@@ -1277,6 +1300,13 @@ export function PlayerShell({
     loadEpisode(url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
+
+  // —— 多音轨切换：用户选择变化时立即切换 hls.js 的音频 rendition ——
+  useEffect(() => {
+    const hls = hlsRef.current;
+    if (!hls) return;
+    applyDesiredAudioTrack(hls);
+  }, [audioTrackIndex]);
 
   // —— 字幕：媒体库自动载入同目录字幕，切换字幕/关闭字幕时替换或清空轨道 ——
   const subtitleTokenRef = useRef(0);

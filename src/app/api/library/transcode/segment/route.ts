@@ -24,7 +24,7 @@ export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const jobId = sp.get('job') || '';
   const name = sp.get('name') || '';
-  if (!/^[\da-f-]{36}$/i.test(jobId) || !/^segment_\d+\.ts$/.test(name)) {
+  if (!/^[\da-f-]{36}$/i.test(jobId) || !/^(?:segment|video|audio\d+)_\d{5}\.ts$/.test(name)) {
     return jsonError('无效的转换分片地址', 400);
   }
   const job = transcodeJobById(jobId);

@@ -6,6 +6,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/client-api';
+import { libraryTranscodeUrl } from '@/lib/library-playback';
+import { formatAudioTrackHint, formatAudioTrackLabel } from '@/lib/audio-track-label';
 // 播放器（artplayer + hls.js）按需加载：拆出独立 chunk，不占首屏 First Load JS
 const PlayerShell = dynamic(() => import('@/components/player-shell').then((m) => m.PlayerShell), {
   ssr: false,
@@ -131,6 +133,30 @@ function WatchContent() {
   const longEpisodeLabels = useMemo(() => hasLongEpisodeLabels(episodeLabels), [episodeLabels]);
   const videoTitle = titleParam || detailQuery.data?.videoInfo?.title || '未知视频';
 
+  // 媒体库音轨：探测视频的音轨列表；多音轨统一走多音轨 HLS（原生 video 无法在 Chrome 切换音轨）
+  const audioQuery = useQuery({
+    queryKey: ['library-audio', vodId],
+    queryFn: ({ signal }) => api.libraryAudio(vodId, signal),
+    enabled: isLibraryPlayback && verified && Boolean(vodId),
+    staleTime: 60_000,
+  });
+  const audioTracks = audioQuery.data?.tracks ?? [];
+  const multiAudio = audioTracks.length > 1;
+  const audioPending = isLibraryPlayback && Boolean(vodId) && audioQuery.isLoading;
+  const [audioChoice, setAudioChoice] = useState<{ vodId: string; index: number | null } | null>(null);
+  useEffect(() => {
+    if (!isLibraryPlayback || !audioQuery.isSuccess) return;
+    setAudioChoice((prev) => {
+      if (prev?.vodId === vodId) return prev;
+      const tracks = audioQuery.data?.tracks ?? [];
+      if (tracks.length <= 1) return { vodId, index: null };
+      const preferred = tracks.find((track) => track.default) ?? tracks[0];
+      return { vodId, index: preferred.index };
+    });
+  }, [isLibraryPlayback, vodId, audioQuery.isSuccess, audioQuery.data]);
+  const defaultAudioIndex = audioTracks.find((track) => track.default)?.index ?? audioTracks[0]?.index ?? null;
+  const selectedAudioIndex = audioChoice?.vodId === vodId ? audioChoice.index : defaultAudioIndex;
+
   // 媒体库同目录字幕：自动载入同名匹配的字幕，也可在下方选择其他字幕或关闭
   const subtitlesQuery = useQuery({
     queryKey: ['library-subtitles', vodId],
@@ -164,6 +190,15 @@ function WatchContent() {
     }
     return directUrl;
   }, [episodes, indexParam, directUrl]);
+
+  // 多音轨视频即使原始是原生 MP4，也改走多音轨 HLS（浏览器原生 video 无法切换音轨）
+  const effectiveUrl = useMemo(() => {
+    if (!isLibraryPlayback || !currentUrl) return currentUrl;
+    if (multiAudio && /\/api\/library\/stream(?:\?|$)/.test(currentUrl)) {
+      return libraryTranscodeUrl(vodId);
+    }
+    return currentUrl;
+  }, [isLibraryPlayback, currentUrl, multiAudio, vodId]);
 
   const currentIndex = useMemo(() => {
     if (episodes.length > 0) return Math.min(Math.max(indexParam, 0), episodes.length - 1);
@@ -371,10 +406,11 @@ function WatchContent() {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">
           <div>
             <div ref={playerFrameRef} className="aspect-video bg-black rounded-lg overflow-hidden">
-              {currentUrl ? (
+              {currentUrl && !audioPending ? (
                 <PlayerShell
-                  url={currentUrl}
+                  url={effectiveUrl}
                   title={videoTitle}
+                  audioTrackIndex={multiAudio ? selectedAudioIndex : null}
                   adFilter={store.adFilter}
                   autoplayNext={store.autoplayNext}
                   skipMark={skipMark}
@@ -408,7 +444,7 @@ function WatchContent() {
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center">
-                  {detailQuery.isLoading ? (
+                  {detailQuery.isLoading || audioPending ? (
                     <Spinner size="lg" />
                   ) : (
                     <p className="text-faint text-sm">
@@ -451,6 +487,22 @@ function WatchContent() {
                   <span className="ml-1 inline-block size-1.5 rounded-full bg-faint" aria-label="本剧跳过已关闭" />
                 )}
               </button>
+              {isLibraryPlayback && multiAudio && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-xs text-muted">音轨</span>
+                  <Dropdown
+                    value={selectedAudioIndex === null ? '' : String(selectedAudioIndex)}
+                    onChange={(value) => setAudioChoice({ vodId, index: Number(value) })}
+                    options={audioTracks.map((track) => ({
+                      value: String(track.index),
+                      label: formatAudioTrackLabel(track),
+                      hint: formatAudioTrackHint(track),
+                    }))}
+                    ariaLabel="选择音轨"
+                    className="w-44 [&>button]:!py-1 [&>button]:!text-xs"
+                  />
+                </div>
+              )}
               {isLibraryPlayback && subtitleTracks.length > 0 && (
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-xs text-muted">字幕</span>
