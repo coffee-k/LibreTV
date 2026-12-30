@@ -14,7 +14,13 @@ interface TranscodeJob {
   lastAccess: number;
   finishedAt?: number;
   failure?: 'ffmpeg-missing' | 'ffmpeg-failed';
+  /** ffprobe 探测到的总时长（秒）；探测失败为 null */
+  durationSeconds?: number | null;
+  durationProbe?: Promise<number | null>;
 }
+
+/** 转码分片时长（秒）：与 ffmpeg 的 hls_time 及强制关键帧间隔保持一致 */
+export const LIBRARY_SEGMENT_SECONDS = 6;
 
 export class LibraryTranscodeError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -35,6 +41,94 @@ if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
 function ffmpegPath(): string {
   return process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
+}
+
+/** ffprobe 路径：优先 FFPROBE_PATH，其次 FFMPEG_PATH 同目录下的 ffprobe，最后查 PATH */
+function ffprobePath(): string {
+  const explicit = process.env.FFPROBE_PATH?.trim();
+  if (explicit) return explicit;
+  const ffmpeg = process.env.FFMPEG_PATH?.trim();
+  if (ffmpeg) {
+    const base = path.basename(ffmpeg);
+    if (/ffmpeg/i.test(base)) return path.join(path.dirname(ffmpeg), base.replace(/ffmpeg/i, 'ffprobe'));
+  }
+  return 'ffprobe';
+}
+
+/** 用 ffprobe 读取媒体总时长；失败/超时返回 null，不影响转换本身 */
+function probeDuration(filePath: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(ffprobePath(), [
+        '-v', 'error',
+        '-show_entries', 'format=duration',
+        '-of', 'default=noprint_wrappers=1:nokey=1',
+        filePath,
+      ], { stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      resolve(null);
+      return;
+    }
+    let out = '';
+    let settled = false;
+    const finish = (value: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* 忽略 */ }
+      finish(null);
+    }, 15_000);
+    child.stdout?.on('data', (chunk) => {
+      if (out.length < 64) out += String(chunk);
+    });
+    child.once('error', () => finish(null));
+    child.once('close', () => {
+      const value = Number.parseFloat(out.trim());
+      finish(Number.isFinite(value) && value > 0 ? value : null);
+    });
+  });
+}
+
+/**
+ * 预先生成完整的 VOD HLS 清单：进度条从起播就显示完整时长、可任意拖动。
+ * 分片边界依赖 ffmpeg 端的 -force_key_frames 强制每 LIBRARY_SEGMENT_SECONDS 一个关键帧；
+ * 尚未生成的分片由 segment 路由等待，不结束清单则播放器不知道总时长。
+ * duration 无效时返回 null，调用方回退到 ffmpeg 的渐进式 EVENT 清单。
+ */
+export function buildTranscodePlaylist(jobId: string, duration: number): string | null {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  const count = Math.max(1, Math.ceil(duration / LIBRARY_SEGMENT_SECONDS - 1e-6));
+  const lines = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:6',
+    `#EXT-X-TARGETDURATION:${LIBRARY_SEGMENT_SECONDS}`,
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXT-X-PLAYLIST-TYPE:VOD',
+    '#EXT-X-INDEPENDENT-SEGMENTS',
+  ];
+  for (let i = 0; i < count; i++) {
+    const start = i * LIBRARY_SEGMENT_SECONDS;
+    const segDuration = i === count - 1
+      ? Math.max(0.001, duration - start)
+      : LIBRARY_SEGMENT_SECONDS;
+    const name = `segment_${String(i).padStart(5, '0')}.ts`;
+    lines.push(`#EXTINF:${segDuration.toFixed(6)},`);
+    lines.push(`/api/library/transcode/segment?job=${encodeURIComponent(jobId)}&name=${encodeURIComponent(name)}`);
+  }
+  lines.push('#EXT-X-ENDLIST');
+  return `${lines.join('\n')}\n`;
+}
+
+/** 等待并返回探测到的总时长（只在首次探测时阻塞，之后复用结果） */
+export async function getTranscodeDuration(job: TranscodeJob): Promise<number | null> {
+  if (job.durationSeconds !== undefined) return job.durationSeconds;
+  const value = await (job.durationProbe ?? Promise.resolve(null));
+  job.durationSeconds = value;
+  return value;
 }
 
 function forgetJob(job: TranscodeJob): void {
@@ -61,9 +155,13 @@ async function createJob(filePath: string, cacheKey: string): Promise<TranscodeJ
     '-i', filePath,
     '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p',
+    // 输出统一为 30fps CFR：帧时间戳对齐后，下面的强制关键帧恰好落在整 6 秒处，
+    // 分片边界（及每片 EXTINF）可提前精确预测，才能生成完整的 VOD 清单
+    '-r', '30',
+    '-force_key_frames', `expr:gte(t,n_forced*${LIBRARY_SEGMENT_SECONDS})`,
     '-c:a', 'aac', '-b:a', '160k', '-ac', '2',
     '-max_muxing_queue_size', '2048',
-    '-f', 'hls', '-hls_time', '6', '-hls_list_size', '0',
+    '-f', 'hls', '-start_number', '0', '-hls_time', String(LIBRARY_SEGMENT_SECONDS), '-hls_list_size', '0',
     '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments+temp_file',
     '-hls_segment_filename', segmentPattern,
     playlistPath,
@@ -88,6 +186,7 @@ async function createJob(filePath: string, cacheKey: string): Promise<TranscodeJ
   };
   jobsById.set(id, job);
   jobsByFile.set(cacheKey, job);
+  job.durationProbe = probeDuration(filePath);
 
   child.once('error', (error: NodeJS.ErrnoException) => {
     job.failure = error.code === 'ENOENT' ? 'ffmpeg-missing' : 'ffmpeg-failed';

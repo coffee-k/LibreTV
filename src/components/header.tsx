@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ThemeToggle } from './theme';
-import { SourceManagerDrawer } from './source-manager';
+import { SETTINGS_OPEN_EVENT, SourceManagerDrawer } from './source-manager';
 import { HistoryPanel } from './history-panel';
 import { requestShowDownloadManager } from './download-manager';
 import { Icon, type IconName } from './icon';
@@ -24,6 +24,13 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
   // 与首页搜索框共用同一套「最近搜索」下拉逻辑
   const searchHistory = useSearchHistory(query);
   const { libraryEnabled } = useAuth();
+
+  // 任意页面请求打开设置抽屉（如媒体库页的「目录设置」）
+  useEffect(() => {
+    const onOpen = () => setSettingsOpen(true);
+    window.addEventListener(SETTINGS_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(SETTINGS_OPEN_EVENT, onOpen);
+  }, []);
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -162,6 +169,11 @@ export function Header({ showSearch = false }: { showSearch?: boolean }) {
               <MenuRow href="/live" active={pathname === '/live'} icon="bolt" onNavigate={closeMenu}>
                 直播
               </MenuRow>
+              {libraryEnabled && (
+                <MenuRow href="/library" active={pathname === '/library'} icon="film" onNavigate={closeMenu}>
+                  媒体库
+                </MenuRow>
+              )}
               <MenuRow href="/about" active={pathname === '/about'} icon="alert" onNavigate={closeMenu}>
                 关于
               </MenuRow>

@@ -18,6 +18,7 @@ const PlayerShell = dynamic(() => import('@/components/player-shell').then((m) =
 import { EmptyState, LoadingState, Spinner } from '@/components/states';
 import { SwitchSourceModal } from '@/components/switch-source';
 import { SkipMarkPanel } from '@/components/skip-mark-panel';
+import { Dropdown } from '@/components/dropdown';
 import {
   endingTailSeconds,
   skipMarkKey,
@@ -129,6 +130,31 @@ function WatchContent() {
   );
   const longEpisodeLabels = useMemo(() => hasLongEpisodeLabels(episodeLabels), [episodeLabels]);
   const videoTitle = titleParam || detailQuery.data?.videoInfo?.title || '未知视频';
+
+  // 媒体库同目录字幕：自动载入同名匹配的字幕，也可在下方选择其他字幕或关闭
+  const subtitlesQuery = useQuery({
+    queryKey: ['library-subtitles', vodId],
+    queryFn: ({ signal }) => api.librarySubtitles(vodId, signal),
+    enabled: isLibraryPlayback && verified && Boolean(vodId),
+    staleTime: 60_000,
+  });
+  const subtitleTracks = subtitlesQuery.data?.subtitles ?? [];
+  // 选择按视频路径归属，切换视频时旧选择自动失效
+  const [subtitleChoice, setSubtitleChoice] = useState<{ vodId: string; path: string | null } | null>(null);
+  useEffect(() => {
+    if (!isLibraryPlayback || !subtitlesQuery.isSuccess) return;
+    setSubtitleChoice((prev) => {
+      if (prev?.vodId === vodId) return prev;
+      const tracks = subtitlesQuery.data?.subtitles ?? [];
+      return { vodId, path: tracks.find((track) => track.default)?.path ?? tracks[0]?.path ?? null };
+    });
+  }, [isLibraryPlayback, vodId, subtitlesQuery.isSuccess, subtitlesQuery.data]);
+  const selectedSubtitle = subtitleChoice?.vodId === vodId ? subtitleChoice.path : null;
+  const selectedSubtitleTrack = subtitleTracks.find((track) => track.path === selectedSubtitle) ?? null;
+  const subtitleUrl =
+    isLibraryPlayback && selectedSubtitle
+      ? `/api/library/subtitle?path=${encodeURIComponent(selectedSubtitle)}`
+      : null;
 
   // 当前播放地址：优先取剧集列表中的当前集，其次直连 URL 参数
   const currentUrl = useMemo(() => {
@@ -370,6 +396,8 @@ function WatchContent() {
                   hasNextEpisode={episodes.length > 0 && currentIndex < episodes.length - 1}
                   onPrevEpisode={() => goEpisode(currentIndex - 1)}
                   onNextEpisode={() => goEpisode(currentIndex + 1)}
+                  subtitleUrl={subtitleUrl}
+                  subtitleName={selectedSubtitleTrack?.name}
                   onQuality={(height) => {
                     // 播放实测是最权威的画质来源，回写后搜索列表里该「源 + 影片」直接显示
                     if (!sourceKey || !vodId) return;
@@ -423,6 +451,24 @@ function WatchContent() {
                   <span className="ml-1 inline-block size-1.5 rounded-full bg-faint" aria-label="本剧跳过已关闭" />
                 )}
               </button>
+              {isLibraryPlayback && subtitleTracks.length > 0 && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-xs text-muted">字幕</span>
+                  <Dropdown
+                    value={selectedSubtitle ?? ''}
+                    onChange={(value) => setSubtitleChoice({ vodId, path: value || null })}
+                    options={[
+                      { value: '', label: '关闭' },
+                      ...subtitleTracks.map((track) => ({
+                        value: track.path,
+                        label: track.name.replace(/\.[^.]+$/, ''),
+                      })),
+                    ]}
+                    ariaLabel="选择字幕"
+                    className="w-40 [&>button]:!py-1 [&>button]:!text-xs"
+                  />
+                </div>
+              )}
               <label className="flex items-center gap-1.5 text-xs text-muted ml-auto cursor-pointer">
                 <input
                   type="checkbox"

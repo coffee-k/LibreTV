@@ -161,11 +161,37 @@ export interface LibraryEntry {
   type: 'directory' | 'video';
   size?: number;
   modifiedAt?: number;
+  /** 封面/缩略图相对库根目录的路径（如 poster.jpg 或 Movie.mp4.jpg） */
+  cover?: string;
 }
 
 export interface LibraryListing {
   path: string;
   entries: LibraryEntry[];
+}
+
+/** /api/library/config 返回的媒体库目录配置 */
+export interface LibraryConfigResponse {
+  /** 当前生效的媒体库根目录（网页配置优先于环境变量） */
+  root: string | null;
+  source: 'config' | 'env' | null;
+  /** 环境变量 LIBRARY_ROOT 的值，清除网页配置后回退到这里 */
+  envRoot: string | null;
+  /** 网页配置文件的服务器路径 */
+  configPath: string;
+}
+
+/** 媒体库同目录字幕文件 */
+export interface LibrarySubtitle {
+  name: string;
+  /** 相对媒体库根目录的路径 */
+  path: string;
+  /** 是否默认载入（同名匹配优先） */
+  default: boolean;
+}
+
+export interface LibrarySubtitleListing {
+  subtitles: LibrarySubtitle[];
 }
 
 // —— 直播 / IPTV ——

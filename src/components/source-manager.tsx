@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Drawer } from './drawer';
 import { ConfirmDialog } from './confirm-dialog';
 import { Dropdown, type DropdownOption } from './dropdown';
@@ -47,7 +48,7 @@ import { buildTvboxConfig } from '@/lib/tvbox-export';
  */
 
 type PrimaryTab = 'sources' | 'prefs' | 'data';
-type SecondaryTab = 'vod' | 'live' | 'subs' | 'playback' | 'image' | 'home' | 'io';
+type SecondaryTab = 'vod' | 'live' | 'subs' | 'playback' | 'image' | 'home' | 'library' | 'io';
 
 const PRIMARY_TABS: { id: PrimaryTab; label: string; icon: IconName }[] = [
   { id: 'sources', label: '源管理', icon: 'link' },
@@ -65,11 +66,27 @@ const SECONDARY_TABS: Record<PrimaryTab, { id: SecondaryTab; label: string }[]> 
     { id: 'playback', label: '播放与过滤' },
     { id: 'image', label: '封面图加载' },
     { id: 'home', label: '首页与内容' },
+    { id: 'library', label: '媒体库' },
   ],
   data: [{ id: 'io', label: '配置导入导出' }],
 };
 
 const TAB_STORAGE_KEY = 'libretv-settings-tab';
+
+/** 从任意位置打开设置抽屉（并定位到指定面板）的事件 */
+export const SETTINGS_OPEN_EVENT = 'libretv:open-settings';
+
+interface SettingsOpenDetail {
+  primary?: PrimaryTab;
+  secondary?: SecondaryTab;
+}
+
+/** 打开设置抽屉；传入面板坐标时同时切换到对应面板（如媒体库目录设置） */
+export function requestShowSettings(primary?: PrimaryTab, secondary?: SecondaryTab): void {
+  window.dispatchEvent(
+    new CustomEvent<SettingsOpenDetail>(SETTINGS_OPEN_EVENT, { detail: { primary, secondary } })
+  );
+}
 
 export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [primary, setPrimary] = useState<PrimaryTab>('sources');
@@ -114,6 +131,22 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
     }
   }, [primary, secondary]);
 
+  // 外部请求打开指定面板（如媒体库页的「目录设置」）
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<SettingsOpenDetail>).detail;
+      const primaryTab = detail?.primary;
+      if (!primaryTab || !SECONDARY_TABS[primaryTab]) return;
+      setPrimary(primaryTab);
+      const secondaryTab = detail.secondary;
+      if (secondaryTab && SECONDARY_TABS[primaryTab].some((t) => t.id === secondaryTab)) {
+        setSecondary((prev) => ({ ...prev, [primaryTab]: secondaryTab }));
+      }
+    };
+    window.addEventListener(SETTINGS_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(SETTINGS_OPEN_EVENT, onOpen);
+  }, []);
+
   const current = secondary[primary];
 
   return (
@@ -144,6 +177,7 @@ export function SourceManagerDrawer({ open, onClose }: { open: boolean; onClose:
       {current === 'playback' && <PlaybackPanel />}
       {current === 'image' && <ImagePanel />}
       {current === 'home' && <HomePanel />}
+      {current === 'library' && <LibraryPanel />}
       {current === 'subs' && <SourceSubscriptions />}
       {current === 'io' && <ConfigIoPanel />}
     </Drawer>
@@ -687,6 +721,171 @@ function VideoCachePanel() {
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * 媒体库目录设置：保存到服务器 data/library.json，立即生效，无需重启。
+ * 网页配置优先于 LIBRARY_ROOT 环境变量；清除网页配置后回退到环境变量。
+ */
+function LibraryPanel() {
+  const { verified, openLogin, refreshStatus } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const config = useQuery({
+    queryKey: ['library-config'],
+    queryFn: ({ signal }) => api.libraryConfig(signal),
+    enabled: verified,
+  });
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // 配置加载或保存成功后同步输入框
+  useEffect(() => {
+    if (config.data) setDraft(config.data.root ?? '');
+  }, [config.data]);
+
+  const applySaved = async (next: typeof config.data) => {
+    if (next) queryClient.setQueryData(['library-config'], next);
+    await refreshStatus();
+    queryClient.invalidateQueries({ queryKey: ['library'] });
+    setDraft(next?.root ?? '');
+  };
+
+  const save = async () => {
+    const value = draft.trim();
+    if (!value) {
+      setError('请输入媒体库目录');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const next = await api.saveLibraryConfig(value);
+      await applySaved(next);
+      toast('媒体库目录已保存', 'success');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clear = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const next = await api.saveLibraryConfig(null);
+      await applySaved(next);
+      toast(next.root ? '已清除网页配置，回退到环境变量' : '已清除网页配置', 'success');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '清除失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const data = config.data;
+  const sourceText =
+    data?.source === 'config'
+      ? '当前生效：网页配置（优先于环境变量 LIBRARY_ROOT）'
+      : data?.source === 'env'
+        ? '当前生效：环境变量 LIBRARY_ROOT'
+        : '尚未配置媒体库目录';
+
+  return (
+    <section>
+      <SectionTitle title="媒体库" hint="填写运行 LibreTV 的服务器可访问的目录" />
+      {!verified ? (
+        <div className="bg-surface-raised border border-line rounded-xl p-4">
+          <p className="text-sm text-muted leading-relaxed">媒体库目录保存在服务器上，请先登录后设置。</p>
+          <button className="btn-primary btn-sm mt-3" onClick={openLogin}>
+            登录
+          </button>
+        </div>
+      ) : config.isLoading ? (
+        <div className="flex items-center justify-center py-8">
+          <Spinner />
+        </div>
+      ) : config.isError ? (
+        <div className="bg-surface-raised border border-line rounded-xl p-4">
+          <p className="text-sm text-danger">
+            {config.error instanceof Error ? config.error.message : '读取媒体库配置失败'}
+          </p>
+          <button className="btn-ghost btn-sm mt-2" onClick={() => void config.refetch()}>
+            重试
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div>
+            <label htmlFor="library-root-input" className="block text-sm text-content mb-1.5">
+              媒体库目录
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="library-root-input"
+                className="input flex-1 font-mono text-xs"
+                aria-label="媒体库目录"
+                placeholder="/Volumes/家庭共享/视频 或 /media"
+                value={draft}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  setError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void save();
+                }}
+                disabled={saving}
+              />
+              <div className="flex gap-2 shrink-0">
+                <button className="btn-primary btn-sm" onClick={() => void save()} disabled={saving}>
+                  {saving ? '保存中...' : '保存'}
+                </button>
+                {data?.source === 'config' && (
+                  <button
+                    className="btn-ghost btn-sm"
+                    onClick={() => void clear()}
+                    disabled={saving}
+                    title="清除网页配置，回退到 LIBRARY_ROOT 环境变量"
+                  >
+                    清除网页配置
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {error && <p className="text-sm text-danger">{error}</p>}
+
+          <div className="rounded-xl border border-line bg-card/50 p-3 space-y-1.5 text-xs">
+            <p className="text-content">{sourceText}</p>
+            {data?.root && (
+              <p className="text-faint break-all">
+                当前生效目录：<code className="text-content">{data.root}</code>
+              </p>
+            )}
+            {data?.source === 'config' && data.envRoot && (
+              <p className="text-faint break-all">
+                环境变量 LIBRARY_ROOT：<code className="text-content">{data.envRoot}</code>（清除网页配置后回退到此）
+              </p>
+            )}
+            {data?.configPath && (
+              <p className="text-faint break-all">
+                网页配置保存位置：<code className="text-content">{data.configPath}</code>
+              </p>
+            )}
+          </div>
+
+          <ul className="text-xs text-faint space-y-1 leading-relaxed list-disc pl-4">
+            <li>填写服务器本机可访问的绝对路径；SMB/NFS 等共享盘需先挂载到本机。</li>
+            <li>保存后立即生效，顶部导航会出现「媒体库」入口，无需重启服务。</li>
+            <li>MKV、AVI、MOV 等非浏览器原生格式需要服务器安装 FFmpeg（或用 FFMPEG_PATH 指定路径）。</li>
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -122,7 +122,10 @@ PASSWORD=your-password npm start   # 监听 8080
 | `LIVE_ALLOW_PRIVATE` | 否 | 设为 `1` 时允许直播流代理访问内网/保留地址（自建 IPTV 场景），默认关闭以维持 SSRF 防护 |
 | `HTTPS_PROXY` / `HTTP_PROXY` | 否 | 出网代理地址（如 `http://127.0.0.1:7897`）。采集站被 Cloudflare 拦截、或目标站在本地网络不可达时使用；不设置则直连。**系统代理设置（macOS/Windows 系统代理）不会被 Node 继承，必须在此显式配置**，否则表现为「浏览器能访问、服务端请求却 403/超时」。**注意：走代理时连接层的 SSRF / DNS Rebinding 校验不再生效**（TCP 与 DNS 由代理完成），仅保留应用层校验，请只配置可信代理 |
 | `NO_PROXY` / `no_proxy` | 否 | 例外列表（逗号分隔），命中的目标直连不走代理。建议把视频 CDN 域名加进来，避免播放流量绕行代理导致卡顿 |
+| `LIBRARY_ROOT` | 否 | 局域网媒体库根目录（服务器本机绝对路径）；也可登录后在网页「设置 → 偏好设置 → 媒体库」中配置，网页配置优先 |
+| `LIBRARY_CONFIG_PATH` | 否 | 网页媒体库配置的保存路径，默认 `<项目根>/data/library.json`；容器部署需保证该目录可写或挂载卷 |
 | `FFMPEG_PATH` | 否 | 本地媒体库转码器路径；非原生格式（MKV、AVI 等）需要 FFmpeg，未设置时从 `PATH` 查找 |
+| `FFPROBE_PATH` | 否 | 本地媒体库时长探测工具路径；默认取 `FFMPEG_PATH` 同目录下的 `ffprobe`，找不到时从 `PATH` 查找 |
 
 ## 使用说明
 
@@ -147,11 +150,19 @@ PASSWORD=your-password npm start   # 监听 8080
 
 LibreTV 可以浏览并播放服务器可访问的共享盘目录。先在运行 LibreTV 的宿主机上挂载 SMB/CIFS、NFS 或其他共享盘，再将挂载点只读映射给应用；LibreTV 不会直接连接 NAS 或保存共享盘账号密码。
 
+**网页设置目录**：登录后进入「设置 → 偏好设置 → 媒体库」，填写服务器上的绝对路径并保存即可，立即生效、无需重启（媒体库页的「目录设置」按钮可直接打开）。网页配置保存在服务器 `data/library.json`（可用 `LIBRARY_CONFIG_PATH` 指定），优先于 `LIBRARY_ROOT` 环境变量；点击「清除网页配置」可回退到环境变量。若无需网页配置，也可只设置环境变量。
+
 Docker Compose 部署时，将宿主机已经挂载的共享目录以只读卷映射进容器，并设置 `LIBRARY_ROOT` 为容器内的挂载点；配置后重启容器即可，无需重新构建镜像。
 
 非 Docker 部署时，可在项目根目录的 `.env.local` 中设置 `LIBRARY_ROOT=/path/to/mounted/movies`，并安装 FFmpeg 后设置 `FFMPEG_PATH=/path/to/ffmpeg`。Mac 可用 `brew install ffmpeg` 安装。MP4、M4V、WebM 优先原生播放；MKV、AVI、MOV、WMV、FLV、TS 等格式会由 FFmpeg 转为 HLS，统一编码为 H.264/AAC 后播放；浏览器不支持编码的 MP4 也会自动转码。转码分片暂存在系统临时目录，任务空闲 20 分钟后自动清理。配置生效后顶部导航会出现「媒体库」，服务端使用 HTTP Range 读取原生文件，支持拖动进度条和续播。
 
 媒体文件通过登录会话鉴权，容器卷建议保持 `:ro` 只读挂载。
+
+**播放体验与字幕**：
+- 原生格式（MP4/M4V/WebM）在桌面浏览器起播后会在后台把整部影片预加载为本地 Blob，进度条随即完整加载、拖动即时生效；预加载失败时自动保持流式播放。
+- 非原生格式（MKV/AVI 等）由 FFmpeg 转为 HLS：起播即返回完整时长的 VOD 清单，进度条显示整部影片时长，可任意拖动（拖到尚未转码的位置会等待对应分片生成）。
+- 媒体库列表支持封面：文件夹内放 `poster.jpg` / `folder.jpg` / `cover.jpg` 等约定名（或其下一层目录里的封面/缩略图），视频同目录放同名图片（如 `Movie.mkv` → `Movie.mkv.jpg` / `Movie.jpg`）即可在网页显示海报/缩略图。
+- 播放视频时会自动扫描同目录的 `.srt` / `.ass` / `.ssa` / `.vtt` 字幕并默认载入（优先与视频同名的文件，如 `Movie.mkv` → `Movie.srt`、`Movie.chs.srt`）；播放页操作栏的「字幕」下拉可切换其他字幕或关闭。字幕由服务端统一转为 UTF-8 WebVTT，并自动识别 UTF-8/UTF-16/GB18030 编码。
 
 ## 数据源订阅 / 分享
 

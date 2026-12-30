@@ -21,6 +21,8 @@ ENV HOSTNAME=0.0.0.0
 
 # 非 root 用户
 RUN addgroup -S nodejs && adduser -S nextjs -G nodejs
+# 网页媒体库配置的默认保存目录（data/library.json），需对运行用户可写
+RUN mkdir -p /app/data && chown -R nextjs:nodejs /app/data
 
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static

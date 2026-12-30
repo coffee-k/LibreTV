@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getLibraryRoot } from './library-config';
 
 export const VIDEO_EXTENSIONS = new Set([
   '.3g2', '.3gp', '.asf', '.avi', '.divx', '.flv', '.m1v', '.m2t', '.m2ts', '.m2v', '.m4v', '.mkv',
@@ -13,12 +14,7 @@ export class LibraryPathError extends Error {
   }
 }
 
-export function getLibraryRoot(): string | null {
-  const configured = process.env.LIBRARY_ROOT?.trim();
-  return configured ? path.resolve(configured) : null;
-}
-
-/** Resolve a slash-separated path under LIBRARY_ROOT, rejecting symlinks in every component. */
+/** Resolve a slash-separated path under the configured library root, rejecting symlinks in every component. */
 export async function resolveLibraryPath(relativePath: string): Promise<{ absolutePath: string; stat: Awaited<ReturnType<typeof fs.stat>> }> {
   const configuredRoot = getLibraryRoot();
   if (!configuredRoot) throw new LibraryPathError('尚未配置媒体库目录', 404);

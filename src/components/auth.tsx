@@ -23,6 +23,8 @@ interface AuthContextValue {
   /** /api/status 返回的应用版本（构建时从 package.json 注入） */
   version: string | null;
   libraryEnabled: boolean;
+  /** 重新拉取 /api/status 并刷新上下文（如保存媒体库目录后更新导航入口） */
+  refreshStatus: () => Promise<void>;
   openLogin: () => void;
   logout: () => Promise<void>;
 }
@@ -33,6 +35,7 @@ const AuthContext = createContext<AuthContextValue>({
   setupRequired: false,
   version: null,
   libraryEnabled: false,
+  refreshStatus: async () => {},
   openLogin: () => {},
   logout: async () => {},
 });
@@ -51,6 +54,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
+  const applyStatus = useCallback((s: AuthStatusResponse) => {
+    setVerified(s.verified);
+    setSetupRequired(!s.passwordRequired);
+    setVersion(s.version);
+    setLibraryEnabled(s.libraryEnabled);
+  }, []);
+
   // 与 Providers 共用同一 query key 与缓存，避免 /api/status 被请求两次
   useEffect(() => {
     let cancelled = false;
@@ -58,10 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .fetchQuery({ queryKey: STATUS_QUERY_KEY, queryFn: () => api.status() })
       .then((s) => {
         if (cancelled) return;
-        setVerified(s.verified);
-        setSetupRequired(!s.passwordRequired);
-        setVersion(s.version);
-        setLibraryEnabled(s.libraryEnabled);
+        applyStatus(s);
         setChecked(true);
       })
       .catch(() => {
@@ -70,7 +77,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [queryClient]);
+  }, [queryClient, applyStatus]);
+
+  const refreshStatus = useCallback(async () => {
+    const s = await queryClient.fetchQuery<AuthStatusResponse>({
+      queryKey: STATUS_QUERY_KEY,
+      queryFn: () => api.status(),
+      staleTime: 0,
+    });
+    applyStatus(s);
+  }, [queryClient, applyStatus]);
 
   useEffect(
     () =>
@@ -119,7 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [toast, queryClient]);
 
   return (
-    <AuthContext.Provider value={{ checked, verified, setupRequired, version, libraryEnabled, openLogin, logout }}>
+    <AuthContext.Provider value={{ checked, verified, setupRequired, version, libraryEnabled, refreshStatus, openLogin, logout }}>
       {children}
       {modalOpen && (
         <LoginModal

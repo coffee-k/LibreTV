@@ -13,6 +13,7 @@ import {
 import { attachVolumeBoost, type VolumeBoostHandle } from '@/lib/volume-boost';
 import { CONTROL_SHOW_CLASS, syncMiniProgressBar } from '@/lib/mini-progress-bar';
 import { loadCacheSettings } from '@/lib/video-cache';
+import { fetchLibraryFileAsBlob, LIBRARY_STREAM_URL_RE, shouldFullPreload } from '@/lib/library-preload';
 import { formatTime } from '@/lib/utils';
 import { prefersTouchPointer } from '@/lib/touch-pointer';
 import {
@@ -109,6 +110,9 @@ interface PlayerShellProps {
   onNextEpisode?: () => void;
   hasPrevEpisode?: boolean;
   hasNextEpisode?: boolean;
+  /** 字幕地址（媒体库同目录字幕，转成 WebVTT 的字幕接口）；null 表示关闭字幕 */
+  subtitleUrl?: string | null;
+  subtitleName?: string;
 }
 
 export function PlayerShell({
@@ -137,6 +141,8 @@ export function PlayerShell({
   onNextEpisode,
   hasPrevEpisode,
   hasNextEpisode,
+  subtitleUrl,
+  subtitleName,
 }: PlayerShellProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -211,15 +217,84 @@ export function PlayerShell({
     hintTimerRef.current = setTimeout(() => setHint(''), 2500);
   };
 
+  // —— 媒体库原生文件的整片预加载（流式播放中后台拉完整文件，再切到 Blob URL）——
+  const preloadAbortRef = useRef<AbortController | null>(null);
+  const blobUrlRef = useRef<string | null>(null);
+  const preloadStartedForUrlRef = useRef<string | null>(null);
+
+  const cancelFullPreload = () => {
+    preloadAbortRef.current?.abort();
+    preloadAbortRef.current = null;
+  };
+  const releaseBlobUrl = () => {
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
+    }
+  };
+  const resetPreloadState = () => {
+    cancelFullPreload();
+    releaseBlobUrl();
+    preloadStartedForUrlRef.current = null;
+  };
+
+  const startFullPreload = (mediaUrl: string) => {
+    if (!LIBRARY_STREAM_URL_RE.test(mediaUrl)) return;
+    if (!shouldFullPreload()) return;
+    if (preloadStartedForUrlRef.current === mediaUrl) return;
+    preloadStartedForUrlRef.current = mediaUrl;
+    cancelFullPreload();
+    releaseBlobUrl();
+    const controller = new AbortController();
+    preloadAbortRef.current = controller;
+    void (async () => {
+      try {
+        const { blob } = await fetchLibraryFileAsBlob(mediaUrl, controller.signal);
+        if (controller.signal.aborted) return;
+        if (currentMediaUrlRef.current !== mediaUrl) return;
+        const art = artRef.current;
+        const video = art?.video as HTMLVideoElement | undefined;
+        if (!art || !video) return;
+        const blobUrl = URL.createObjectURL(blob);
+        blobUrlRef.current = blobUrl;
+        const position = video.currentTime;
+        const wasPlaying = !video.paused;
+        const rate = video.playbackRate;
+        const swap = () => {
+          try {
+            if (Number.isFinite(position) && position > 0) video.currentTime = position;
+            video.playbackRate = rate;
+            video.defaultPlaybackRate = rate;
+            if (wasPlaying) void video.play().catch(() => {});
+          } catch {
+            /* 忽略 */
+          }
+        };
+        video.addEventListener('loadedmetadata', swap, { once: true });
+        video.src = blobUrl;
+        video.load();
+        showHint('视频已完整加载');
+      } catch {
+        /* 预加载失败（空间不足/文件过大/网络中断）时保持流式播放 */
+      } finally {
+        if (preloadAbortRef.current === controller) preloadAbortRef.current = null;
+      }
+    })();
+  };
+
   // 片段缓存开启时调大 hls.js 自身缓冲，缓冲之外的空窗由预取器补齐
   const buildHlsConfig = (): Partial<HlsConfig> => {
     const p = propsRef.current;
     const cacheSettings = loadCacheSettings();
     const cacheEnabled = cacheSettings.enabled && !!p.episodeKey;
+    const isLocalTranscode = /\/api\/library\/transcode(?:\?|$)/.test(p.url);
     return {
       debug: false,
       enableWorker: true,
       backBufferLength: 90,
+      // 本地转码的完整 VOD 清单允许拖到尚未转出的位置：分片路由会等待 ffmpeg 产出，
+      // 相应放宽 hls.js 的分片加载超时（默认 20s，远不够慢速转码/等待）
+      ...(isLocalTranscode ? { fragLoadingTimeOut: 10 * 60_000 } : {}),
       maxBufferLength: cacheEnabled ? 120 : 30,
       maxMaxBufferLength: cacheEnabled ? 600 : 60,
       maxBufferSize: (cacheEnabled ? 90 : 30) * 1000 * 1000,
@@ -415,6 +490,7 @@ export function PlayerShell({
    * 注意：不销毁 ArtPlayer，只重建播放链路，从而保留网页全屏等播放器状态。
    */
   const setupHls = (video: HTMLVideoElement, mediaUrl: string, allowProxyFallback: boolean) => {
+    resetPreloadState();
     restoreCleanupRef.current?.();
     restoreCleanupRef.current = null;
     hlsRef.current?.destroy();
@@ -523,8 +599,9 @@ export function PlayerShell({
     updateSkipPrompt(null);
     setUndoSkip(null);
     recoveryRef.current = new PlaybackRecovery();
-    // 换集时清掉上一集的预取窗口，避免带宽被旧集占用
+    // 换集时清掉上一集的预取窗口与整片预加载，避免带宽/Blob 被旧集占用
     getVideoPrefetcher().stop();
+    resetPreloadState();
     setError('');
     setShowPoster(true);
     const art = artRef.current;
@@ -597,7 +674,8 @@ export function PlayerShell({
       hotkey: false,
       theme: '#2563eb',
       lang: navigator.language.toLowerCase().startsWith('zh') ? 'zh-cn' : 'en',
-      moreVideoAttr: { crossOrigin: 'anonymous', playsInline: true },
+      subtitleOffset: true,
+      moreVideoAttr: { crossOrigin: 'anonymous', playsInline: true, preload: 'auto' },
       // 上/下集放在播放键右侧：换集是看剧最高频的动作，不该让用户滚回页面下方找按钮
       controls: [
         {
@@ -736,6 +814,8 @@ export function PlayerShell({
       // 否则「视频轨挂了、音频轨先播出来」时会清掉遮罩，留下黑屏假死态
       if (mediaHealthyRef.current) setError('');
       reportVideoHeight();
+      // 媒体库原生视频：后台整片预加载（起播后再做，避免与进度恢复抢跳转）
+      startFullPreload(currentMediaUrlRef.current);
     });
     art.on('video:error', () => {
       mediaHealthyRef.current = false;
@@ -1058,6 +1138,7 @@ export function PlayerShell({
       if (controlHideTimer) clearTimeout(controlHideTimer);
       restoreCleanupRef.current?.();
       restoreCleanupRef.current = null;
+      resetPreloadState();
       Artplayer.CONTROL_HIDE_TIME = ART_DEFAULT_CONTROL_HIDE_MS;
       hlsRef.current?.destroy();
       hlsRef.current = null;
@@ -1139,6 +1220,37 @@ export function PlayerShell({
     loadEpisode(url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
+
+  // —— 字幕：媒体库自动载入同目录字幕，切换字幕/关闭字幕时替换或清空轨道 ——
+  const subtitleTokenRef = useRef(0);
+  useEffect(() => {
+    const art = artRef.current;
+    if (!art) return;
+    const token = ++subtitleTokenRef.current;
+    const targetUrl = subtitleUrl?.trim();
+    if (!targetUrl) {
+      const track = art.template?.$track as HTMLTrackElement | undefined;
+      if (track?.track) {
+        try {
+          track.track.mode = 'disabled';
+        } catch {
+          /* 忽略 */
+        }
+      }
+      const box = art.template?.$subtitle as HTMLElement | undefined;
+      if (box) box.innerHTML = '';
+      return;
+    }
+    art.subtitle
+      .switch(targetUrl, {
+        name: subtitleName || '字幕',
+        type: 'vtt',
+        encoding: 'utf-8',
+      })
+      .catch(() => {
+        if (subtitleTokenRef.current === token) showHint('字幕加载失败');
+      });
+  }, [subtitleUrl, subtitleName, url]);
 
   // —— 广告过滤开关变化：重建 HLS loader（无需重建整个播放器） ——
   const firstAdFilterRef = useRef(true);

@@ -9,7 +9,8 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/states';
 import { Icon } from '@/components/icon';
 import { useAuth } from '@/components/auth';
 import { api } from '@/lib/client-api';
-import { libraryPlaybackUrl } from '@/lib/library-playback';
+import { libraryImageUrl, libraryPlaybackUrl } from '@/lib/library-playback';
+import { requestShowSettings } from '@/components/source-manager';
 
 export default function LibraryPage() {
   return (
@@ -54,14 +55,27 @@ function LibraryContent() {
             <h1 className="text-2xl font-semibold text-content">局域网媒体库</h1>
             <p className="text-sm text-muted mt-1">浏览共享盘中的电影，选择文件即可播放。</p>
           </div>
-          {verified && libraryEnabled && (
-            <input
-              className="input w-full sm:w-64"
-              aria-label="筛选当前文件夹"
-              placeholder="筛选当前文件夹..."
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            />
+          {verified && (
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              {libraryEnabled && (
+                <input
+                  className="input flex-1 sm:w-64"
+                  aria-label="筛选当前文件夹"
+                  placeholder="筛选当前文件夹..."
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                />
+              )}
+              <button
+                type="button"
+                className="btn-ghost btn-sm shrink-0"
+                onClick={() => requestShowSettings('prefs', 'library')}
+                title="在设置中修改服务器媒体库目录"
+              >
+                <Icon name="gear" className="w-3.5 h-3.5" />
+                目录设置
+              </button>
+            </div>
           )}
         </div>
 
@@ -77,9 +91,23 @@ function LibraryContent() {
           <div className="bg-surface-raised border border-line rounded-xl p-5">
             <h2 className="text-base font-medium text-content">还没有配置媒体目录</h2>
             <p className="text-sm text-muted mt-2 leading-relaxed">
-              先在运行 LibreTV 的机器上挂载 SMB、NFS 或其他共享盘，再把挂载目录设置为 <code className="text-content">LIBRARY_ROOT</code>。
-              Docker 部署还需要把宿主机目录以只读卷映射进容器。
+              登录后可在「设置 → 偏好设置 → 媒体库」中填写服务器上的媒体目录；也可以由部署者通过环境变量{' '}
+              <code className="text-content">LIBRARY_ROOT</code> 配置。SMB、NFS 等共享盘需先挂载到运行 LibreTV 的机器上。
             </p>
+            <div className="flex flex-wrap items-center gap-2 mt-4">
+              {verified ? (
+                <button
+                  className="btn-primary btn-sm"
+                  onClick={() => requestShowSettings('prefs', 'library')}
+                >
+                  设置媒体库目录
+                </button>
+              ) : (
+                <button className="btn-primary btn-sm" onClick={openLogin}>
+                  登录后设置
+                </button>
+              )}
+            </div>
             <pre className="text-xs text-muted bg-chip rounded-lg p-3 mt-3 overflow-x-auto">LIBRARY_ROOT=/media</pre>
             <p className="text-xs text-faint mt-3">具体配置示例见 README 的「局域网媒体库」一节。</p>
           </div>
@@ -120,7 +148,7 @@ function LibraryContent() {
                         className="flex items-center gap-3 text-left p-3 rounded-lg bg-surface-raised border border-line hover:border-accent/60 transition-colors"
                         onClick={() => goTo(entry.path)}
                       >
-                        <Icon name="folder" className="w-9 h-9 shrink-0 rounded-lg bg-chip p-2 text-accent" />
+                        <LibraryCover cover={entry.cover} icon="folder" accent />
                         <span className="min-w-0">
                           <span className="block truncate text-sm text-content">{entry.name}</span>
                           <span className="block text-xs text-faint mt-0.5">文件夹</span>
@@ -142,7 +170,7 @@ function LibraryContent() {
                       href={`/watch?${watchParams.toString()}`}
                       className="flex items-center gap-3 text-left p-3 rounded-lg bg-surface-raised border border-line hover:border-accent/60 transition-colors"
                     >
-                      <Icon name="film" className="w-9 h-9 shrink-0 rounded-lg bg-chip p-2 text-muted" />
+                      <LibraryCover cover={entry.cover} icon="film" />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm text-content">{title}</span>
                         <span className="block text-xs text-faint mt-0.5">{formatBytes(entry.size || 0)}</span>
@@ -162,6 +190,34 @@ function LibraryContent() {
         )}
       </main>
     </div>
+  );
+}
+
+/** 封面缩略图：有图片时显示海报，否则回退到文件夹/影片图标 */
+function LibraryCover({
+  cover,
+  icon,
+  accent = false,
+}: {
+  cover?: string;
+  icon: 'folder' | 'film';
+  accent?: boolean;
+}) {
+  if (cover) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={libraryImageUrl(cover)}
+        alt=""
+        loading="lazy"
+        className="w-14 h-20 shrink-0 rounded-md object-cover bg-chip border border-line"
+      />
+    );
+  }
+  return (
+    <span className="w-14 h-20 shrink-0 rounded-md bg-chip flex items-center justify-center">
+      <Icon name={icon} className={`w-6 h-6 ${accent ? 'text-accent' : 'text-muted'}`} />
+    </span>
   );
 }
 
