@@ -211,10 +211,23 @@ body {
 
   /* 默认每个图标 46px，竖屏下收到 40px —— 省出的宽度正好让最后一个全屏按钮不贴边 */
   .art-control-playAndPause,
+  .art-control-hide-controls,
   .art-control-setting,
   .art-control-fullscreenWeb,
   .art-control-fullscreen {
     width: 40px !important;
     min-width: 40px !important;
   }
+}
+
+/*
+ * 手动强制隐藏控制栏：直接隐藏 .art-bottom（含进度条与底部细进度条），
+ * 不依赖 art-control-show / art-hover / miniProgressBar 插件类名，
+ * 避免部分浏览器全屏时自动隐藏失效导致进度条常驻。
+ */
+.art-video-player.art-force-hide-controls .art-bottom {
+  display: none !important;
+}
+.art-video-player.art-force-hide-controls .art-subtitle {
+  bottom: var(--art-subtitle-bottom) !important;
 }

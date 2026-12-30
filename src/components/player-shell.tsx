@@ -37,6 +37,7 @@ import {
 import {
   ART_DEFAULT_CONTROL_HIDE_MS,
   DESKTOP_CONTROL_HIDE_MS,
+  FORCE_HIDE_CONTROLS_CLASS,
   TOUCH_CONTROL_HIDE_MS,
 } from '@/lib/control-hide';
 
@@ -215,6 +216,8 @@ export function PlayerShell({
   const suppressedAutoRef = useRef<Set<string>>(new Set());
   // 上一次 timeupdate 的位置：用于区分「连续播放越过片尾」与「拖动进度条」
   const lastSampleRef = useRef(0);
+  // 手动强制隐藏控制栏（部分浏览器全屏时自动隐藏失效）
+  const forceHideControlsRef = useRef(false);
   // 多音轨期望选择（0 起的音频流序号）；null 沿用清单 DEFAULT
   const desiredAudioTrackRef = useRef<number | null>(null);
   desiredAudioTrackRef.current = audioTrackIndex ?? null;
@@ -675,6 +678,63 @@ export function PlayerShell({
     suppressedAutoRef.current.clear();
     lastSampleRef.current = 0;
 
+    const el = containerRef.current;
+    // 全屏时播放器覆盖整个视口，无法依赖 mouseleave 判断“移出播放器”。
+    // 改为按鼠标活动计时：停止移动后快速收起控制栏，移动时立即显示。
+    let controlHideTimer: ReturnType<typeof setTimeout> | null = null;
+    const showControlsOnPointerMove = () => {
+      if (forceHideControlsRef.current) return;
+      const current = artRef.current;
+      if (!current) return;
+      current.controls.show = true;
+      if (controlHideTimer) clearTimeout(controlHideTimer);
+      controlHideTimer = setTimeout(() => {
+        if (!current.setting.show) current.controls.show = false;
+      }, 800);
+    };
+    const hideControlsOnMouseLeave = () => {
+      if (controlHideTimer) clearTimeout(controlHideTimer);
+      controlHideTimer = null;
+      const current = artRef.current;
+      if (current) current.controls.show = false;
+    };
+
+    /** 强制隐藏/恢复控制栏：隐藏时连底部细进度条一起隐藏，并屏蔽所有自动显示触发 */
+    const applyForceHideControls = (hidden: boolean, announce = false) => {
+      const current = artRef.current;
+      if (!current) return;
+      forceHideControlsRef.current = hidden;
+      const player = current.template?.$player as HTMLElement | undefined;
+      if (hidden) {
+        if (controlHideTimer) {
+          clearTimeout(controlHideTimer);
+          controlHideTimer = null;
+        }
+        if (current.setting?.show) current.setting.show = false;
+        player?.classList.add(FORCE_HIDE_CONTROLS_CLASS);
+        current.controls.show = false;
+        syncMiniProgressBar(player?.classList, { enabled: false, controlsShown: false });
+        if (announce) showHint('控制栏已隐藏，点击画面或按 H 恢复');
+      } else {
+        player?.classList.remove(FORCE_HIDE_CONTROLS_CLASS);
+        current.controls.show = true;
+        if (announce) showHint('控制栏已显示');
+      }
+    };
+    const toggleForceHideControls = (force?: boolean) => {
+      applyForceHideControls(
+        typeof force === 'boolean' ? force : !forceHideControlsRef.current,
+        true
+      );
+    };
+    // 隐藏状态下点击画面只恢复控制栏，不触发播放/暂停等原有点击行为
+    const onForceHiddenClick = (event: MouseEvent) => {
+      if (!forceHideControlsRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      applyForceHideControls(false, true);
+    };
+
     let lastSave = 0;
 
     const art = new Artplayer({
@@ -728,6 +788,15 @@ export function PlayerShell({
           click: () => {
             if (propsRef.current.hasNextEpisode) propsRef.current.onNextEpisode?.();
           },
+        },
+        {
+          // 强制隐藏控制栏/进度条：应对部分浏览器全屏时自动隐藏失效
+          name: 'hide-controls',
+          index: 25,
+          position: 'right',
+          html: '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><path fill="currentColor" d="M2.3 3.7 3.7 2.3l18 18-1.4 1.4-3.2-3.2A10.6 10.6 0 0 1 12 20c-4.9 0-8.8-3.9-10-6.4-.5-1-.5-2.2 0-3.2.5-1.1 1.5-2.5 2.9-3.7L2.3 3.7zM7 8.4 8.6 10a3.5 3.5 0 0 0 4.9 4.9l1.4 1.4a5.5 5.5 0 0 1-7.9-7.9zm5-3.4c4.9 0 8.8 3.9 10 6.4.5 1 .5 2.2 0 3.2-.4.9-1.1 2-2.1 3l-1.4-1.4c.7-.7 1.2-1.4 1.4-1.9.2-.4.2-.6 0-1-.7-1.7-3.7-5.3-7.9-5.3-.7 0-1.4.1-2 .3L8.6 5.3c1.1-.2 2.2-.3 3.4-.3z"/></svg>',
+          tooltip: '隐藏控制栏 (H)',
+          click: () => toggleForceHideControls(true),
         },
       ],
       customType: {
@@ -801,8 +870,13 @@ export function PlayerShell({
     // 「设置开启 且 控制栏已收起」这一个目标态。本监听注册在构造之后，同一次事件里
     // 跑在插件处理器后面，所以关闭态下刚挂上的类会立刻被摘掉，收起后什么都不留。
     art.on('control', (show: boolean) => {
+      // 强制隐藏期间：屏蔽一切自动/点击显示控制栏的请求
+      if (show && forceHideControlsRef.current) {
+        if (art.controls.show) art.controls.show = false;
+        return;
+      }
       syncMiniProgressBar(art.template?.$player?.classList, {
-        enabled: propsRef.current.miniProgressBar,
+        enabled: propsRef.current.miniProgressBar && !forceHideControlsRef.current,
         controlsShown: show,
       });
     });
@@ -1077,6 +1151,10 @@ export function PlayerShell({
         case 'f': case 'F':
           current.fullscreen = !current.fullscreen; e.preventDefault();
           break;
+        case 'h': case 'H':
+          toggleForceHideControls();
+          e.preventDefault();
+          break;
         // 标记类快捷键一律要求 Shift：这几键会直接写盘并影响整部剧，
         // 单键太容易误触（误记片头 = 之后每集都被跳过一大段）
         case 'i': case 'I':
@@ -1124,23 +1202,7 @@ export function PlayerShell({
     let longPressTimer: ReturnType<typeof setTimeout> | null = null;
     let isLongPress = false;
     let originalRate = 1.0;
-    const el = containerRef.current;
 
-    // 全屏时播放器覆盖整个视口，无法依赖 mouseleave 判断“移出播放器”。
-    // 改为按鼠标活动计时：停止移动后快速收起控制栏，移动时立即显示。
-    let controlHideTimer: ReturnType<typeof setTimeout> | null = null;
-    const showControlsOnPointerMove = () => {
-      art.controls.show = true;
-      if (controlHideTimer) clearTimeout(controlHideTimer);
-      controlHideTimer = setTimeout(() => {
-        if (!art.setting.show) art.controls.show = false;
-      }, 800);
-    };
-    const hideControlsOnMouseLeave = () => {
-      if (controlHideTimer) clearTimeout(controlHideTimer);
-      controlHideTimer = null;
-      art.controls.show = false;
-    };
     // 触屏不监听 mousemove/mouseleave，也跳过初始显示：iOS 点按视频的合成事件
     // 序列是 mousemove → click，若 mousemove 先把 show 置 true，紧跟的 ArtPlayer
     // click toggle 会把它翻回 false——控制栏「闪一下即隐」，正是 issue #937 的病灶
@@ -1149,6 +1211,8 @@ export function PlayerShell({
       el?.addEventListener('mouseleave', hideControlsOnMouseLeave);
       showControlsOnPointerMove();
     }
+    // 强制隐藏后：点击/轻点画面恢复控制栏（捕获阶段拦截，避免触发播放/暂停）
+    el?.addEventListener('click', onForceHiddenClick, true);
 
     const onTouchStart = (e: TouchEvent) => {
       if (art.video?.paused) return;
@@ -1215,7 +1279,9 @@ export function PlayerShell({
       art.video?.removeEventListener('resize', reportVideoHeight);
       el?.removeEventListener('mousemove', showControlsOnPointerMove);
       el?.removeEventListener('mouseleave', hideControlsOnMouseLeave);
+      el?.removeEventListener('click', onForceHiddenClick, true);
       if (controlHideTimer) clearTimeout(controlHideTimer);
+      forceHideControlsRef.current = false;
       restoreCleanupRef.current?.();
       restoreCleanupRef.current = null;
       resetPreloadState();
@@ -1255,7 +1321,7 @@ export function PlayerShell({
     const player = artRef.current?.template?.$player;
     if (!player) return;
     syncMiniProgressBar(player.classList, {
-      enabled: miniProgressBar,
+      enabled: miniProgressBar && !forceHideControlsRef.current,
       controlsShown: player.classList.contains(CONTROL_SHOW_CLASS),
     });
   }, [miniProgressBar]);

@@ -15,3 +15,5 @@ export const DESKTOP_CONTROL_HIDE_MS = 800;
  * 恒小于 MAX_SAFE_INTEGER，因此自动隐藏永不触发——由「点按视频 toggle」收起。
  */
 export const TOUCH_CONTROL_HIDE_MS = Number.MAX_SAFE_INTEGER;
+/** 手动强制隐藏控制栏（含底部进度条/细进度条）时挂在播放器元素上的类名 */
+export const FORCE_HIDE_CONTROLS_CLASS = 'art-force-hide-controls';
