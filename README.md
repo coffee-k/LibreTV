@@ -120,6 +120,7 @@ PASSWORD=your-password npm start   # 监听 8080
 | `DEFAULT_SUBSCRIPTIONS` | 否 | 预置数据源订阅（LibreTV-SourceList JSON 链接，也接受 TVBOX 配置与接口目录地址），JSON 数组：`["https://.../sources.json", {"url":"https://.../list.json","name":"名称","refreshDays":10}]`。首次访问自动导入点播源与直播源，之后按 `refreshDays`（1-365，缺省 1 天）静默刷新；用户删除后不再自动加回。`refreshDays` 只是初始值，用户在源管理面板改过之后以面板设置为准 |
 | `DEFAULT_RECOMMEND_SOURCE` | 否 | 首页推荐数据源的默认值（`douban` / `bangumi` / `hot-list`，出厂默认 `hot-list`）；仅对未在设置中主动选择过的用户生效，用户的选择始终优先 |
 | `LIVE_ALLOW_PRIVATE` | 否 | 设为 `1` 时允许直播流代理访问内网/保留地址（自建 IPTV 场景），默认关闭以维持 SSRF 防护 |
+| `ALLOW_FAKE_IP` | 否 | 设为 `1` 时不再把 `198.18.0.0/15` 视为保留地址。Clash/Mihomo 等 TUN 代理的 fake-IP 模式会把全部域名解析到这一段，不开启时所有采集站都会报「解析到私有/保留网络」；只放行这一段，其余私网/保留段照旧拦截 |
 | `HTTPS_PROXY` / `HTTP_PROXY` | 否 | 出网代理地址（如 `http://127.0.0.1:7897`）。采集站被 Cloudflare 拦截、或目标站在本地网络不可达时使用；不设置则直连。**系统代理设置（macOS/Windows 系统代理）不会被 Node 继承，必须在此显式配置**，否则表现为「浏览器能访问、服务端请求却 403/超时」。**注意：走代理时连接层的 SSRF / DNS Rebinding 校验不再生效**（TCP 与 DNS 由代理完成），仅保留应用层校验，请只配置可信代理 |
 | `NO_PROXY` / `no_proxy` | 否 | 例外列表（逗号分隔），命中的目标直连不走代理。建议把视频 CDN 域名加进来，避免播放流量绕行代理导致卡顿 |
 | `LIBRARY_ROOT` | 否 | 局域网媒体库根目录（服务器本机绝对路径）；也可登录后在网页「设置 → 偏好设置 → 媒体库」中配置，网页配置优先 |

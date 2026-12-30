@@ -434,10 +434,18 @@ export const useAppStore = create<AppState>()(
           const src = list.find((s) => s.key === k);
           return !src?.isAdult || !get().yellowFilter;
         });
+        // env_ 键由 URL 派生：源被删掉或换了地址后旧键就失效了。
+        // 清掉它们遗留的勾选与健康度，否则会在「已暂停的源」提示里冒出找不到源名的幽灵条目。
+        const currentKeys = new Set(list.map((s) => s.key));
+        const isStale = (key: string) => key.startsWith('env_') && !currentKeys.has(key);
+        const sourceHealth = Object.fromEntries(
+          Object.entries(get().sourceHealth).filter(([key]) => !isStale(key))
+        );
         set({
           envSources: list,
           envKeysSeen: [...get().envKeysSeen, ...freshKeys],
-          selectedKeys: [...get().selectedKeys, ...toSelect],
+          selectedKeys: [...get().selectedKeys.filter((k) => !isStale(k)), ...toSelect],
+          sourceHealth,
         });
       },
 

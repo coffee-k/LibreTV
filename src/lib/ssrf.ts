@@ -52,7 +52,24 @@ for (const [network, prefix, type] of [
   BLOCKED_NETWORKS.addSubnet(network, prefix, type);
 }
 
+/**
+ * 部分 TUN 模式代理（Clash fake-IP、Mihomo 等）会把所有域名解析到
+ * 198.18.0.0/15，正好落在上面的「基准测试」保留段里，表现为所有采集站都报
+ * 「目标地址解析到私有/保留网络」。部署者确认本机 DNS 就是 fake-IP 时可设
+ * ALLOW_FAKE_IP=1，只放行这一段，其余私网/保留段照旧拦截。
+ */
+function allowFakeIp(): boolean {
+  return process.env.ALLOW_FAKE_IP === '1';
+}
+
+/** 198.18.0.0/15 的字面量 IP（Clash fake-IP 默认池） */
+function isFakeIpRange(ip: string): boolean {
+  return /^198\.(?:18|19)\.\d{1,3}\.\d{1,3}$/.test(ip);
+}
+
 function isBlockedIP(ip: string): boolean {
+  // 放行 fake-IP（见 allowFakeIp）：只影响 198.18.0.0/15 这一段字面量地址
+  if (allowFakeIp() && isFakeIpRange(ip)) return false;
   if (ip.includes(':')) {
     // 全写 / 带前导零的 IPv6 先经 URL 归一化，再尝试还原 IPv4-mapped 形式
     let normalized = ip;

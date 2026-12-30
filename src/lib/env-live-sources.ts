@@ -23,7 +23,9 @@ export function getEnvLiveSources(): LiveSourceConfig[] {
         throw new Error(`第 ${i + 1} 项的 url 必须以 http:// 或 https:// 开头`);
       }
       return {
-        key: `envlive_${i}`,
+        // 与点播预置源同理：key 由 URL 派生，避免部署者调整 DEFAULT_LIVE_SOURCES
+        // 顺序后，浏览器里已存的启用状态/探活结果错配到别的直播源
+        key: `envlive_${stableKey(url.trim())}`,
         name: name.trim(),
         url: url.trim().replace(/\/+$/, ''),
         epg: typeof epg === 'string' && epg.trim() ? epg.trim() : undefined,
@@ -34,4 +36,11 @@ export function getEnvLiveSources(): LiveSourceConfig[] {
     console.warn('[LibreTV] DEFAULT_LIVE_SOURCES 解析失败，已忽略：', err instanceof Error ? err.message : err);
     return [];
   }
+}
+
+/** 由 URL 生成稳定的短 key（djb2 32bit，base36；与 env-sources 的 stableKey 同风格） */
+function stableKey(input: string): string {
+  let h = 5381;
+  for (let i = 0; i < input.length; i++) h = ((h << 5) + h + input.charCodeAt(i)) >>> 0;
+  return h.toString(36);
 }
